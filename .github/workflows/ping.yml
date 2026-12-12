@@ -1,0 +1,55 @@
+name: Keep API warm
+
+# Render's free web service sleeps after ~15 minutes without traffic, so the
+# next visit takes up to a minute to wake. This public repository only exists
+# to run the free, unlimited scheduled pings that keep the demo responsive.
+#
+# The daily "heartbeat" commit keeps GitHub from disabling the schedule after
+# 60 days of repository inactivity.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keep-warm
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    if: github.event.schedule != '17 3 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping the API health endpoint
+        run: |
+          for attempt in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 \
+              https://qualityagent-api.onrender.com/health || echo 000)
+            echo "attempt $attempt -> $code"
+            if [ "$code" = "200" ]; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "API did not answer. It may be waking up or the database is unavailable."
+
+  heartbeat:
+    if: github.event.schedule == '17 3 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Touch the heartbeat file
+        run: |
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > last-ping.txt
+          git config user.name "qualityagent-bot"
+          git config user.email "qualityagent-bot@users.noreply.github.com"
+          git add last-ping.txt
+          git commit -m "heartbeat $(date -u +%Y-%m-%d)" || echo "nothing to commit"
+          git push
